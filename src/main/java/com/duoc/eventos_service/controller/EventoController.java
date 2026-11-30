@@ -14,6 +14,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.access.prepost.PreAuthorize; // <-- IMPORTACIÓN NUEVA AGREGADA
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -127,4 +128,14 @@ public class EventoController {
             throw new RuntimeException("Error generando y subiendo el PDF: " + e.getMessage(), e);
         }
     }
+
+    // ====================================================================
+    // ENDPOINT DE PRUEBA DE SEGURIDAD AGREGADO AQUÍ ABAJO
+    // ====================================================================
+    @GetMapping("/test-seguro")
+    @PreAuthorize("hasRole('consulta')") 
+    public String probarSeguridad() {
+        return "¡Acceso concedido! Tienes el rol de consulta.";
+    }
+
 }
