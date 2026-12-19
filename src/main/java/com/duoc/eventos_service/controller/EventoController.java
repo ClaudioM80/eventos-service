@@ -8,21 +8,22 @@ import com.duoc.eventos_service.service.AwsS3Service;
 import com.lowagie.text.Document;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.pdf.PdfWriter;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.security.access.prepost.PreAuthorize; // <-- IMPORTACIÓN NUEVA AGREGADA
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.security.Principal;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api")
@@ -35,9 +36,12 @@ public class EventoController {
     private CompraRepository compraRepository;
 
     @Autowired
-    private AwsS3Service awsS3Service; // Inyectamos el servicio de S3
+    private AwsS3Service awsS3Service;
 
-    private final String BUCKET_NAME = "eventos-cm-2026"; // Tu bucket de S3
+    @Autowired
+    private RabbitTemplate rabbitTemplate;
+
+    private final String BUCKET_NAME = "eventos-cm-2026";
 
     @GetMapping("/eventos")
     public List<Evento> listarEventos() {
@@ -85,13 +89,13 @@ public class EventoController {
         public void setCantidad(Integer cantidad) { this.cantidad = cantidad; }
     }
 
+    // Endpoint Síncrono (Queda como respaldo, pero el flujo principal ahora es asíncrono)
     @GetMapping("/resumen/descargar/{idCompra}")
-    public ResponseEntity<ByteArrayResource> descargarResumen(@PathVariable Long idCompra) {
+    public ResponseEntity<ByteArrayResource> descargarResumen(@PathVariable Long idCompra, Principal principal) {
         Compra compra = compraRepository.findById(idCompra)
                 .orElseThrow(() -> new RuntimeException("Compra no encontrada con ID: " + idCompra));
 
         try {
-            // 1. GENERAR EL PDF EN MEMORIA
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             Document document = new Document();
             PdfWriter.getInstance(document, baos);
@@ -106,18 +110,13 @@ public class EventoController {
             document.close();
             byte[] pdfBytes = baos.toByteArray();
 
-            // 2. GUARDAR TEMPORALMENTE EN EFS
             String fileName = "ticket_" + idCompra + ".pdf";
-            Path efsPath = Paths.get("/app/efs", fileName);
-            Files.createDirectories(efsPath.getParent()); 
-            Files.write(efsPath, pdfBytes); 
-
-            // 3. SUBIR A AWS S3 (Estructura: evento1/usuario1/ticket_1.pdf)
-            String s3Key = "evento" + compra.getEvento().getId() + "/usuario1/" + fileName;
+            String usuarioReal = (principal != null) ? principal.getName() : "invitado"; 
+            String s3Key = "evento" + compra.getEvento().getId() + "/" + usuarioReal + "/" + fileName;
+            
             MultipartFile multipartFile = new MockMultipartFile(fileName, fileName, "application/pdf", pdfBytes);
             awsS3Service.upload(BUCKET_NAME, s3Key, multipartFile);
 
-            // 4. RETORNAR EL PDF PARA DESCARGA
             ByteArrayResource resource = new ByteArrayResource(pdfBytes);
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + fileName)
@@ -129,13 +128,93 @@ public class EventoController {
         }
     }
 
-    // ====================================================================
-    // ENDPOINT DE PRUEBA DE SEGURIDAD AGREGADO AQUÍ ABAJO
-    // ====================================================================
     @GetMapping("/test-seguro")
     @PreAuthorize("hasRole('consulta')") 
     public String probarSeguridad() {
         return "¡Acceso concedido! Tienes el rol de consulta.";
     }
 
+    @PutMapping("/eventos/{id}")
+    public ResponseEntity<?> actualizarEvento(@PathVariable Long id, @RequestBody Evento eventoActualizado) {
+        try {
+            Evento evento = eventoRepository.findById(id)
+                    .orElseThrow(() -> new RuntimeException("Evento no encontrado"));
+            
+            evento.setNombre(eventoActualizado.getNombre());
+            evento.setPrecio(eventoActualizado.getPrecio());
+            
+            return ResponseEntity.ok(eventoRepository.save(evento));
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body("Error: " + e.getMessage());
+        }
+    }
+
+    @DeleteMapping("/eventos/{id}")
+    public ResponseEntity<?> eliminarEvento(@PathVariable Long id) {
+        try {
+            if (!eventoRepository.existsById(id)) {
+                return ResponseEntity.status(404).body("Evento no encontrado");
+            }
+            eventoRepository.deleteById(id);
+            return ResponseEntity.ok("Evento eliminado correctamente");
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body("Error: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/resumen/usuario")
+    public ResponseEntity<?> listarTicketsPorUsuario(Principal principal) {
+        String usuarioReal = (principal != null) ? principal.getName() : "invitado";
+        return ResponseEntity.ok("Listando tickets del usuario: " + usuarioReal);
+    }
+
+    @GetMapping("/eventos/{id}/estadisticas")
+    public ResponseEntity<?> estadisticasEvento(@PathVariable Long id) {
+        Evento evento = eventoRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Evento no encontrado"));
+        
+        long totalCompras = compraRepository.findAll().stream()
+                .filter(c -> c.getEvento().getId().equals(id))
+                .count();
+
+        return ResponseEntity.ok("El evento " + evento.getNombre() + " tiene " + totalCompras + " compras realizadas.");
+    }
+
+    // ==========================================
+    // NUEVO ENDPOINT PRODUCTOR (Asíncrono)
+    // ==========================================
+    @PostMapping("/tickets/procesar/{idCompra}")
+    public ResponseEntity<?> solicitarTicketAsincrono(@PathVariable Long idCompra, Principal principal) {
+        try {
+            // 1. Verificamos que la compra existe
+            Compra compra = compraRepository.findById(idCompra)
+                    .orElseThrow(() -> new RuntimeException("Compra no encontrada con ID: " + idCompra));
+
+            // 2. Obtenemos el usuario
+            String usuarioReal = (principal != null) ? principal.getName() : "invitado";
+
+            // 3. Creamos el mensaje con TODOS los datos para que el consumidor arme el PDF
+            Map<String, Object> mensaje = new HashMap<>();
+            mensaje.put("idCompra", idCompra);
+            mensaje.put("usuario", usuarioReal);
+            mensaje.put("eventoId", compra.getEvento().getId());
+            mensaje.put("nombreEvento", compra.getEvento().getNombre());
+            mensaje.put("cantidad", compra.getCantidad());
+            mensaje.put("precioUnitario", compra.getPrecioUnitario());
+            mensaje.put("precioTotal", compra.getPrecioTotal());
+
+            // 4. Enviamos el mensaje a RabbitMQ
+            rabbitTemplate.convertAndSend(
+                    com.duoc.eventos_service.config.RabbitMQConfig.EXCHANGE_NAME,
+                    com.duoc.eventos_service.config.RabbitMQConfig.ROUTING_KEY,
+                    mensaje
+            );
+
+            // 5. Respondemos inmediatamente al usuario
+            return ResponseEntity.ok("Solicitud de ticket recibida. El PDF se está generando en segundo plano.");
+
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body("Error al solicitar el ticket: " + e.getMessage());
+        }
+    }
 }

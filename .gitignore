@@ -33,3 +33,5 @@ build/
 .vscode/
 src/main/resources/application.yaml
 *.pem
+# Credenciales reales - NO subir
+src/main/resources/application.properties
