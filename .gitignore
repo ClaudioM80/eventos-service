@@ -35,3 +35,6 @@ src/main/resources/application.yaml
 *.pem
 # Credenciales reales - NO subir
 src/main/resources/application.properties
+
+# Consumidor - credenciales reales - NO subir
+consumidor-service/src/main/resources/application.properties

@@ -1,0 +1,14 @@
+spring.application.name=consumidor-service
+server.port=8081
+
+spring.cloud.aws.credentials.access-key=TU_ACCESS_KEY
+spring.cloud.aws.credentials.secret-key=TU_SECRET_KEY
+spring.cloud.aws.credentials.session-token=TU_SESSION_TOKEN
+spring.cloud.aws.region.static=us-east-1
+
+spring.rabbitmq.host=localhost
+spring.rabbitmq.port=5672
+spring.rabbitmq.username=guest
+spring.rabbitmq.password=guest
+
+management.endpoints.web.exposure.include=*
