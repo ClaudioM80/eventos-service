@@ -2,6 +2,8 @@ package com.duoc.consumidor.service;
 
 import com.duoc.consumidor.config.RabbitMQConfig;
 import com.duoc.consumidor.dto.TicketMessage;
+import com.duoc.consumidor.model.Ticket;
+import com.duoc.consumidor.repository.TicketRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,12 +20,16 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 
 @Service
 public class TicketConsumer {
 
     @Autowired
     private AwsS3Service awsS3Service;
+
+    @Autowired
+    private TicketRepository ticketRepository;
 
     private final String BUCKET_NAME = "eventos-cm-2026";
     private final ObjectMapper objectMapper;
@@ -65,19 +71,33 @@ public class TicketConsumer {
             String s3Key = "evento" + mensaje.getEventoId() + "/" + mensaje.getUsuario() + "/" + fileName;
             MultipartFile multipartFile = new MockMultipartFile(fileName, fileName, "application/pdf", pdfBytes);
 
-            // Descomenta cuando S3/EC2 esté listo:
-            // awsS3Service.upload(BUCKET_NAME, s3Key, multipartFile);
+            // 4. Subir a S3
+            awsS3Service.upload(BUCKET_NAME, s3Key, multipartFile);
+            System.out.println("☁️  PDF subido a S3: " + s3Key);
 
-            System.out.println("✅ Ticket procesado exitosamente. PDF generado: " + fileName + " (" + pdfBytes.length + " bytes)");
-            System.out.println("📦 Listo para subir a S3: " + s3Key);
+            // 5. Persistir en BD
+            Ticket ticket = new Ticket();
+            ticket.setIdCompra(mensaje.getIdCompra() != null ? mensaje.getIdCompra().longValue() : null);
+            ticket.setUsuario(mensaje.getUsuario());
+            ticket.setEventoId(mensaje.getEventoId() != null ? mensaje.getEventoId().longValue() : null);
+            ticket.setNombreEvento(mensaje.getNombreEvento());
+            ticket.setCantidad(mensaje.getCantidad());
+            ticket.setPrecioTotal(mensaje.getPrecioTotal());
+            ticket.setS3Key(s3Key);
+            ticket.setEstado("PROCESADO");
+            ticket.setFechaProcesado(LocalDateTime.now());
+            Ticket guardado = ticketRepository.save(ticket);
+
+            System.out.println("💾 Ticket persistido en BD con ID: " + guardado.getId());
+            System.out.println("✅ Ticket procesado exitosamente. PDF: " + fileName + " (" + pdfBytes.length + " bytes)");
 
         } catch (JsonProcessingException e) {
             System.err.println("❌ JSON inválido en el mensaje: " + e.getOriginalMessage());
-            // Evita reintentos infinitos si el JSON está mal formado y envía a DLQ si está configurada
             throw new AmqpRejectAndDontRequeueException("Payload JSON inválido", e);
         } catch (Exception e) {
             System.err.println("❌ Error procesando el ticket: " + e.getMessage());
-            throw new RuntimeException("Fallo al procesar el ticket", e);
+            e.printStackTrace();
+            throw new AmqpRejectAndDontRequeueException("Fallo al procesar el ticket", e);
         }
     }
 }

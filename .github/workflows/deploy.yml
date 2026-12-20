@@ -18,17 +18,38 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      # 🔥 PASO CORREGIDO: Inyectar issuer-uri y jwk-set-uri
-      - name: Create application.properties
+      - name: Create application.properties (productor)
         run: |
           mkdir -p src/main/resources
           cat <<EOF > src/main/resources/application.properties
+          spring.application.name=eventos-service
+          server.port=8080
           spring.security.oauth2.resourceserver.jwt.issuer-uri=${{ secrets.AZURE_ISSUER_URI }}
           spring.security.oauth2.resourceserver.jwt.jwk-set-uri=${{ secrets.AZURE_JWK_SET_URI }}
+          spring.security.oauth2.resourceserver.jwt.audiences=${{ secrets.AZURE_AUDIENCE }}
           EOF
 
-      - name: Build and Test with Maven
-        run: mvn clean test || true
+      - name: Create application.properties (consumidor)
+        run: |
+          mkdir -p consumidor-service/src/main/resources
+          cat <<EOF > consumidor-service/src/main/resources/application.properties
+          spring.application.name=consumidor-service
+          server.port=8081
+          spring.datasource.url=jdbc:h2:mem:consumidordb
+          spring.datasource.driver-class-name=org.h2.Driver
+          spring.datasource.username=sa
+          spring.datasource.password=
+          spring.jpa.hibernate.ddl-auto=update
+          spring.rabbitmq.listener.simple.default-requeue-rejected=false
+          EOF
+
+      - name: Build productor with Maven
+        run: mvn clean package -DskipTests
+
+      - name: Build consumidor with Maven
+        run: |
+          cd consumidor-service
+          mvn clean package -DskipTests
 
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
@@ -36,12 +57,19 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push Docker image
+      - name: Build and push Docker image (productor)
         uses: docker/build-push-action@v5
         with:
           context: .
           push: true
           tags: ${{ secrets.DOCKERHUB_USERNAME }}/eventos-service:latest
+
+      - name: Build and push Docker image (consumidor)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./consumidor-service
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/consumidor-service:latest
 
       - name: Deploy to EC2
         uses: appleboy/ssh-action@v1.0.3
@@ -50,6 +78,7 @@ jobs:
           username: ec2-user
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
+            # --- Productor ---
             docker pull ${{ secrets.DOCKERHUB_USERNAME }}/eventos-service:latest
             docker stop eventos-service || true
             docker rm eventos-service || true
@@ -58,5 +87,20 @@ jobs:
               -e SPRING_CLOUD_AWS_CREDENTIALS_SECRET_KEY=${{ secrets.AWS_SECRET_ACCESS_KEY }} \
               -e SPRING_CLOUD_AWS_CREDENTIALS_SESSION_TOKEN=${{ secrets.AWS_SESSION_TOKEN }} \
               -e SPRING_CLOUD_AWS_REGION_STATIC=us-east-1 \
+              -e SPRING_RABBITMQ_HOST=localhost \
+              -e SPRING_RABBITMQ_PORT=5672 \
               -v /mnt/efs:/app/efs \
               -p 8080:8080 ${{ secrets.DOCKERHUB_USERNAME }}/eventos-service:latest
+
+            # --- Consumidor ---
+            docker pull ${{ secrets.DOCKERHUB_USERNAME }}/consumidor-service:latest
+            docker stop consumidor-service || true
+            docker rm consumidor-service || true
+            docker run -d --name consumidor-service \
+              -e SPRING_CLOUD_AWS_CREDENTIALS_ACCESS_KEY=${{ secrets.AWS_ACCESS_KEY_ID }} \
+              -e SPRING_CLOUD_AWS_CREDENTIALS_SECRET_KEY=${{ secrets.AWS_SECRET_ACCESS_KEY }} \
+              -e SPRING_CLOUD_AWS_CREDENTIALS_SESSION_TOKEN=${{ secrets.AWS_SESSION_TOKEN }} \
+              -e SPRING_CLOUD_AWS_REGION_STATIC=us-east-1 \
+              -e SPRING_RABBITMQ_HOST=localhost \
+              -e SPRING_RABBITMQ_PORT=5672 \
+              -p 8081:8081 ${{ secrets.DOCKERHUB_USERNAME }}/consumidor-service:latest

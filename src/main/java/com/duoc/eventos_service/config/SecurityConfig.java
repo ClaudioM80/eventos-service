@@ -25,7 +25,7 @@ public class SecurityConfig {
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
             .authorizeHttpRequests(authorize -> authorize
-                .requestMatchers("/api/eventos/**", "/api/compras/**", "/api/resumen/**").permitAll()
+                // Todos los endpoints requieren autenticación con JWT válido
                 .anyRequest().authenticated()
             )
             .oauth2ResourceServer(oauth2 -> oauth2

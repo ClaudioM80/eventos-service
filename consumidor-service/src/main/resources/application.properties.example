@@ -1,14 +1,44 @@
 spring.application.name=consumidor-service
 server.port=8081
 
+# ==========================================
+# Credenciales AWS
+# ==========================================
 spring.cloud.aws.credentials.access-key=TU_ACCESS_KEY
 spring.cloud.aws.credentials.secret-key=TU_SECRET_KEY
 spring.cloud.aws.credentials.session-token=TU_SESSION_TOKEN
 spring.cloud.aws.region.static=us-east-1
 
+# ==========================================
+# RabbitMQ
+# ==========================================
 spring.rabbitmq.host=localhost
 spring.rabbitmq.port=5672
 spring.rabbitmq.username=guest
 spring.rabbitmq.password=guest
+
+# DLQ: cualquier excepción va a dlq.tickets en lugar de volver a cola.tickets
+spring.rabbitmq.listener.simple.default-requeue-rejected=false
+
+# ==========================================
+# Base de datos - H2 (desarrollo local)
+# ==========================================
+spring.datasource.url=jdbc:h2:mem:consumidordb
+spring.datasource.driver-class-name=org.h2.Driver
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.hibernate.ddl-auto=update
+spring.jpa.database-platform=org.hibernate.dialect.H2Dialect
+spring.jpa.show-sql=false
+
+# ==========================================
+# Base de datos - Oracle (producción EC2) - comentado
+# ==========================================
+# spring.datasource.url=jdbc:oracle:thin:@//localhost:1521/XEPDB1
+# spring.datasource.driver-class-name=oracle.jdbc.OracleDriver
+# spring.datasource.username=system
+# spring.datasource.password=oracle
+# spring.jpa.hibernate.ddl-auto=update
+# spring.jpa.database-platform=org.hibernate.dialect.OracleDialect
 
 management.endpoints.web.exposure.include=*
