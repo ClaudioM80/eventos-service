@@ -2,20 +2,20 @@ spring.application.name=consumidor-service
 server.port=8081
 
 # ==========================================
-# Credenciales AWS
+# Credenciales AWS (inyectar por entorno / docker -e)
 # ==========================================
-spring.cloud.aws.credentials.access-key=TU_ACCESS_KEY
-spring.cloud.aws.credentials.secret-key=TU_SECRET_KEY
-spring.cloud.aws.credentials.session-token=TU_SESSION_TOKEN
-spring.cloud.aws.region.static=us-east-1
+spring.cloud.aws.credentials.access-key=${AWS_ACCESS_KEY_ID:}
+spring.cloud.aws.credentials.secret-key=${AWS_SECRET_ACCESS_KEY:}
+spring.cloud.aws.credentials.session-token=${AWS_SESSION_TOKEN:}
+spring.cloud.aws.region.static=${AWS_REGION:us-east-1}
 
 # ==========================================
 # RabbitMQ
 # ==========================================
-spring.rabbitmq.host=localhost
-spring.rabbitmq.port=5672
-spring.rabbitmq.username=guest
-spring.rabbitmq.password=guest
+spring.rabbitmq.host=${RABBITMQ_HOST:localhost}
+spring.rabbitmq.port=${RABBITMQ_PORT:5672}
+spring.rabbitmq.username=${RABBITMQ_USERNAME:guest}
+spring.rabbitmq.password=${RABBITMQ_PASSWORD:guest}
 
 # DLQ: cualquier excepción va a dlq.tickets en lugar de volver a cola.tickets
 spring.rabbitmq.listener.simple.default-requeue-rejected=false
@@ -32,13 +32,6 @@ spring.jpa.database-platform=org.hibernate.dialect.H2Dialect
 spring.jpa.show-sql=false
 
 # ==========================================
-# Base de datos - Oracle (producción EC2) - comentado
+# Actuator
 # ==========================================
-# spring.datasource.url=jdbc:oracle:thin:@//localhost:1521/XEPDB1
-# spring.datasource.driver-class-name=oracle.jdbc.OracleDriver
-# spring.datasource.username=system
-# spring.datasource.password=oracle
-# spring.jpa.hibernate.ddl-auto=update
-# spring.jpa.database-platform=org.hibernate.dialect.OracleDialect
-
 management.endpoints.web.exposure.include=*

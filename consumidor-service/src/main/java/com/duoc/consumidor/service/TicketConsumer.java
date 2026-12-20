@@ -10,10 +10,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lowagie.text.Document;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.pdf.PdfWriter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -25,57 +27,41 @@ import java.time.LocalDateTime;
 @Service
 public class TicketConsumer {
 
-    @Autowired
-    private AwsS3Service awsS3Service;
+    private static final Logger log = LoggerFactory.getLogger(TicketConsumer.class);
 
-    @Autowired
-    private TicketRepository ticketRepository;
-
-    private final String BUCKET_NAME = "eventos-cm-2026";
+    private final AwsS3Service awsS3Service;
+    private final TicketRepository ticketRepository;
     private final ObjectMapper objectMapper;
 
-    public TicketConsumer() {
+    @Value("${aws.s3.bucket:eventos-cm-2026}")
+    private String bucketName;
+
+    public TicketConsumer(AwsS3Service awsS3Service, TicketRepository ticketRepository) {
+        this.awsS3Service = awsS3Service;
+        this.ticketRepository = ticketRepository;
         this.objectMapper = new ObjectMapper()
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     }
 
-    @RabbitListener(queues = RabbitMQConfig.QUEUE_NAME)
+    @RabbitListener(
+            queues = RabbitMQConfig.QUEUE_NAME,
+            containerFactory = "rabbitListenerContainerFactory"
+    )
     public void recibirMensaje(Message message) {
-        System.out.println("=========================================");
-        System.out.println("📥 MENSAJE RECIBIDO EN EL CONSUMIDOR");
-
         String json = new String(message.getBody(), StandardCharsets.UTF_8);
-        System.out.println("📄 Payload crudo recibido: " + json);
+        log.info("Mensaje recibido en consumidor. Payload: {}", json);
 
         try {
-            // 1. Parsear JSON a DTO
             TicketMessage mensaje = objectMapper.readValue(json, TicketMessage.class);
-            System.out.println("Compra ID: " + mensaje.getIdCompra());
+            byte[] pdfBytes = generarPdf(mensaje);
 
-            // 2. Generar PDF
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            Document document = new Document();
-            PdfWriter.getInstance(document, baos);
-            document.open();
-            document.add(new Paragraph("=== TICKET DE COMPRA ==="));
-            document.add(new Paragraph("ID Compra: " + mensaje.getIdCompra()));
-            document.add(new Paragraph("Evento: " + mensaje.getNombreEvento()));
-            document.add(new Paragraph("Cantidad de entradas: " + mensaje.getCantidad()));
-            document.add(new Paragraph("Total pagado: $" + mensaje.getPrecioTotal()));
-            document.add(new Paragraph("¡Gracias por tu compra!"));
-            document.close();
-            byte[] pdfBytes = baos.toByteArray();
-
-            // 3. Preparar archivo para S3
             String fileName = "ticket_" + mensaje.getIdCompra() + ".pdf";
             String s3Key = "evento" + mensaje.getEventoId() + "/" + mensaje.getUsuario() + "/" + fileName;
             MultipartFile multipartFile = new MockMultipartFile(fileName, fileName, "application/pdf", pdfBytes);
 
-            // 4. Subir a S3
-            awsS3Service.upload(BUCKET_NAME, s3Key, multipartFile);
-            System.out.println("☁️  PDF subido a S3: " + s3Key);
+            awsS3Service.upload(bucketName, s3Key, multipartFile);
+            log.info("PDF subido a S3: {}", s3Key);
 
-            // 5. Persistir en BD
             Ticket ticket = new Ticket();
             ticket.setIdCompra(mensaje.getIdCompra() != null ? mensaje.getIdCompra().longValue() : null);
             ticket.setUsuario(mensaje.getUsuario());
@@ -86,18 +72,36 @@ public class TicketConsumer {
             ticket.setS3Key(s3Key);
             ticket.setEstado("PROCESADO");
             ticket.setFechaProcesado(LocalDateTime.now());
-            Ticket guardado = ticketRepository.save(ticket);
 
-            System.out.println("💾 Ticket persistido en BD con ID: " + guardado.getId());
-            System.out.println("✅ Ticket procesado exitosamente. PDF: " + fileName + " (" + pdfBytes.length + " bytes)");
+            Ticket guardado = ticketRepository.save(ticket);
+            log.info("Ticket persistido en BD con ID: {} ({} bytes)", guardado.getId(), pdfBytes.length);
 
         } catch (JsonProcessingException e) {
-            System.err.println("❌ JSON inválido en el mensaje: " + e.getOriginalMessage());
+            log.error("JSON inválido en el mensaje: {}", e.getOriginalMessage(), e);
             throw new AmqpRejectAndDontRequeueException("Payload JSON inválido", e);
         } catch (Exception e) {
-            System.err.println("❌ Error procesando el ticket: " + e.getMessage());
-            e.printStackTrace();
+            log.error("Error procesando el ticket: {}", e.getMessage(), e);
             throw new AmqpRejectAndDontRequeueException("Fallo al procesar el ticket", e);
         }
+    }
+
+    private byte[] generarPdf(TicketMessage mensaje) {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        Document document = new Document();
+        try {
+            PdfWriter.getInstance(document, baos);
+            document.open();
+            document.add(new Paragraph("=== TICKET DE COMPRA ==="));
+            document.add(new Paragraph("ID Compra: " + mensaje.getIdCompra()));
+            document.add(new Paragraph("Evento: " + mensaje.getNombreEvento()));
+            document.add(new Paragraph("Cantidad de entradas: " + mensaje.getCantidad()));
+            document.add(new Paragraph("Total pagado: $" + mensaje.getPrecioTotal()));
+            document.add(new Paragraph("¡Gracias por tu compra!"));
+        } finally {
+            if (document.isOpen()) {
+                document.close();
+            }
+        }
+        return baos.toByteArray();
     }
 }
