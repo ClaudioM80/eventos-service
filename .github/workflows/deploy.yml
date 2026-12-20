@@ -75,20 +75,27 @@ jobs:
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.EC2_HOST }}
-          username: ec2-user
+          username: ${{ secrets.USER_SERVER || 'ec2-user' }}
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
+            set -e
+
             # --- Productor ---
             docker pull ${{ secrets.DOCKERHUB_USERNAME }}/eventos-service:latest
             docker stop eventos-service || true
             docker rm eventos-service || true
             docker run -d --name eventos-service \
-              -e SPRING_CLOUD_AWS_CREDENTIALS_ACCESS_KEY=${{ secrets.AWS_ACCESS_KEY_ID }} \
-              -e SPRING_CLOUD_AWS_CREDENTIALS_SECRET_KEY=${{ secrets.AWS_SECRET_ACCESS_KEY }} \
-              -e SPRING_CLOUD_AWS_CREDENTIALS_SESSION_TOKEN=${{ secrets.AWS_SESSION_TOKEN }} \
-              -e SPRING_CLOUD_AWS_REGION_STATIC=us-east-1 \
-              -e SPRING_RABBITMQ_HOST=localhost \
-              -e SPRING_RABBITMQ_PORT=5672 \
+              -e AWS_ACCESS_KEY_ID="${{ secrets.AWS_ACCESS_KEY_ID }}" \
+              -e AWS_SECRET_ACCESS_KEY="${{ secrets.AWS_SECRET_ACCESS_KEY }}" \
+              -e AWS_SESSION_TOKEN="${{ secrets.AWS_SESSION_TOKEN }}" \
+              -e AWS_REGION="us-east-1" \
+              -e AWS_DEFAULT_REGION="us-east-1" \
+              -e SPRING_CLOUD_AWS_CREDENTIALS_ACCESS_KEY="${{ secrets.AWS_ACCESS_KEY_ID }}" \
+              -e SPRING_CLOUD_AWS_CREDENTIALS_SECRET_KEY="${{ secrets.AWS_SECRET_ACCESS_KEY }}" \
+              -e SPRING_CLOUD_AWS_CREDENTIALS_SESSION_TOKEN="${{ secrets.AWS_SESSION_TOKEN }}" \
+              -e SPRING_CLOUD_AWS_REGION_STATIC="us-east-1" \
+              -e SPRING_RABBITMQ_HOST="localhost" \
+              -e SPRING_RABBITMQ_PORT="5672" \
               -v /mnt/efs:/app/efs \
               -p 8080:8080 ${{ secrets.DOCKERHUB_USERNAME }}/eventos-service:latest
 
@@ -97,10 +104,15 @@ jobs:
             docker stop consumidor-service || true
             docker rm consumidor-service || true
             docker run -d --name consumidor-service \
-              -e SPRING_CLOUD_AWS_CREDENTIALS_ACCESS_KEY=${{ secrets.AWS_ACCESS_KEY_ID }} \
-              -e SPRING_CLOUD_AWS_CREDENTIALS_SECRET_KEY=${{ secrets.AWS_SECRET_ACCESS_KEY }} \
-              -e SPRING_CLOUD_AWS_CREDENTIALS_SESSION_TOKEN=${{ secrets.AWS_SESSION_TOKEN }} \
-              -e SPRING_CLOUD_AWS_REGION_STATIC=us-east-1 \
-              -e SPRING_RABBITMQ_HOST=localhost \
-              -e SPRING_RABBITMQ_PORT=5672 \
+              -e AWS_ACCESS_KEY_ID="${{ secrets.AWS_ACCESS_KEY_ID }}" \
+              -e AWS_SECRET_ACCESS_KEY="${{ secrets.AWS_SECRET_ACCESS_KEY }}" \
+              -e AWS_SESSION_TOKEN="${{ secrets.AWS_SESSION_TOKEN }}" \
+              -e AWS_REGION="us-east-1" \
+              -e AWS_DEFAULT_REGION="us-east-1" \
+              -e SPRING_CLOUD_AWS_CREDENTIALS_ACCESS_KEY="${{ secrets.AWS_ACCESS_KEY_ID }}" \
+              -e SPRING_CLOUD_AWS_CREDENTIALS_SECRET_KEY="${{ secrets.AWS_SECRET_ACCESS_KEY }}" \
+              -e SPRING_CLOUD_AWS_CREDENTIALS_SESSION_TOKEN="${{ secrets.AWS_SESSION_TOKEN }}" \
+              -e SPRING_CLOUD_AWS_REGION_STATIC="us-east-1" \
+              -e SPRING_RABBITMQ_HOST="localhost" \
+              -e SPRING_RABBITMQ_PORT="5672" \
               -p 8081:8081 ${{ secrets.DOCKERHUB_USERNAME }}/consumidor-service:latest
